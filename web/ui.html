@@ -213,6 +213,7 @@
   };
   const models = T.listModels();
   const providers = [...new Set(models.map((m) => m.provider))];
+  const providerSet = new Set(providers);
   const popular = new Set(T.DEFAULT_COMPARE_MODELS);
 
   const store = {
@@ -229,7 +230,7 @@
     requests: savedInt("requests", 1, 1),
     answer: savedInt("answer", 500, 0),
     cache: savedInt("cache", 0, 0, 100),
-    providers: new Set(Array.isArray(savedProviders) ? savedProviders.filter((p) => typeof p === "string") : providers),
+    providers: new Set(Array.isArray(savedProviders) ? savedProviders.filter((p) => providerSet.has(p)) : providers),
     showAll: Boolean(store.get("showAll", false)),
   };
   if (typeof state.effort !== "string" || !Object.hasOwn(T.EFFORT_REASONING_TOKENS, state.effort)) state.effort = "medium";
@@ -273,11 +274,9 @@
     const query = $("search").value.trim().toLowerCase();
     const matches = (m) =>
       [m.id, m.provider, NAMES[m.provider] || "", ...(m.aliases || [])].some((n) => n.toLowerCase().includes(query));
-    const chosen = models.filter((m) => {
-      if (query) return matches(m);
-      if (!state.providers.has(m.provider)) return false;
-      return state.showAll || popular.has(m.id);
-    });
+    const enabled = query ? [] : models.filter((m) => state.providers.has(m.provider));
+    const pop = query ? [] : enabled.filter((m) => popular.has(m.id));
+    const chosen = query ? models.filter(matches) : state.showAll || pop.length === 0 ? enabled : pop;
 
     // Count once per tokenizer family, then price each model from that count.
     const counts = new Map();
@@ -300,18 +299,17 @@
         return { m, c, reasoningTokens, total: c.totalCost * state.requests };
       })
       .sort((a, b) => a.c.totalCost - b.c.totalCost || a.m.id.localeCompare(b.m.id));
-    render(rows, text, query);
+    render(rows, text, query, enabled.length, pop.length);
   }
 
-  function render(rows, text, query) {
+  function render(rows, text, query, enabledCount, popCount) {
     const many = state.requests > 1;
     $("token-hint").textContent = text ? "≈ " + fmtInt(T.countTokens(text)) + " tokens" : "";
     $("th-cost").textContent = many ? "Cost × " + fmtCount(state.requests) : "Cost";
 
-    const enabled = models.filter((m) => state.providers.has(m.provider)).length;
     const more = $("show-all");
-    more.style.display = query ? "none" : "";
-    more.textContent = state.showAll ? "Show popular models only" : "Show all " + enabled + " models";
+    more.style.display = query || popCount === 0 || popCount === enabledCount ? "none" : "";
+    more.textContent = state.showAll ? "Show popular models only" : "Show all " + enabledCount + " models";
 
     const tbody = $("rows");
     tbody.textContent = "";
@@ -437,14 +435,23 @@
   $("cache").addEventListener("input", () => { state.cache = Number($("cache").value); update(); });
   $("show-all").addEventListener("click", () => { state.showAll = !state.showAll; update(); });
 
+  function decodeBytes(bytes) {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+      const payload = bytes.subarray(2);
+      return new TextDecoder("utf-16be").decode(payload.subarray(0, payload.length - (payload.length % 2)));
+    }
+    return new TextDecoder("utf-8").decode(bytes);
+  }
   async function loadFile(file) {
     if (!file) return;
     if (file.size > 20 * 1024 * 1024) { alert("That file is larger than 20 MB. Pick a smaller text file."); return; }
-    $("prompt").value = await file.text();
-    store.set("prompt", $("prompt").value.length <= 200000 ? $("prompt").value : "");
+    const text = decodeBytes(new Uint8Array(await file.arrayBuffer()));
+    $("prompt").value = text;
+    store.set("prompt", text.length <= 200000 ? text : "");
     schedule();
   }
-  $("file").addEventListener("change", (e) => loadFile(e.target.files[0]));
+  $("file").addEventListener("change", (e) => { loadFile(e.target.files[0]); e.target.value = ""; });
   const area = $("prompt");
   for (const ev of ["dragenter", "dragover"]) area.addEventListener(ev, (e) => { e.preventDefault(); area.classList.add("over"); });
   for (const ev of ["dragleave", "drop"]) area.addEventListener(ev, () => area.classList.remove("over"));

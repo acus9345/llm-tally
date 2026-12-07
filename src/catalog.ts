@@ -99,7 +99,7 @@ export function listModels(provider?: Provider): ModelInfo[] {
  * registerModel({ id: "my-finetune", provider: "openai", input: 3, output: 12 });
  */
 export function registerModel(model: ModelInfo): void {
-  if (model === null || typeof model !== "object") {
+  if (model === null || typeof model !== "object" || Array.isArray(model)) {
     throw new LlmTallyError("INVALID_INPUT", `registerModel() needs a model object, but got ${describe(model)}.`);
   }
   if (typeof model.id !== "string" || model.id.trim() === "") {
@@ -132,7 +132,7 @@ export function registerModel(model: ModelInfo): void {
   }
   if (model.longContext !== undefined) {
     const lc = model.longContext;
-    if (lc === null || typeof lc !== "object") {
+    if (lc === null || typeof lc !== "object" || Array.isArray(lc)) {
       throw new LlmTallyError(
         "INVALID_OPTION",
         `registerModel("${model.id}"): "longContext" must be an object with threshold, input, and output.`,
@@ -151,11 +151,14 @@ export function registerModel(model: ModelInfo): void {
   }
   if (
     model.aliases !== undefined &&
-    (!Array.isArray(model.aliases) || model.aliases.some((alias) => typeof alias !== "string"))
+    (!Array.isArray(model.aliases) || model.aliases.some((alias) => typeof alias !== "string" || alias.trim() === ""))
   ) {
-    throw new LlmTallyError("INVALID_OPTION", `registerModel("${model.id}"): "aliases" must be an array of strings.`);
+    throw new LlmTallyError(
+      "INVALID_OPTION",
+      `registerModel("${model.id}"): "aliases" must be an array of non-empty strings.`,
+    );
   }
-  add({ ...model, provider: model.provider.toLowerCase() });
+  add({ ...model, provider: model.provider.trim().toLowerCase() });
 }
 
 function closestIds(key: string, count: number): string[] {

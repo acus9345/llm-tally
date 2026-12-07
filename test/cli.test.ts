@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { type CliIO, main } from "../dist/run.js";
 
 const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
@@ -215,6 +216,209 @@ describe("cli", () => {
     const priced = await cli(["ui", "-m", "gpt-5.5", "--json"]);
     assert.equal(priced.code, 0, priced.err);
     assert.equal(JSON.parse(priced.out)[0].model, "gpt-5.5");
+  });
+
+  test("web calculator handles non-popular providers, empty selection, BOM/UTF-16 files, and bad localStorage", async () => {
+    const page = (await cli(["ui", "--no-open"])).out.trim();
+    const html = readFileSync(page, "utf8");
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    assert.equal(scripts.length, 2);
+
+    type MockEl = {
+      id: string;
+      tagName: string;
+      type: string;
+      className: string;
+      textContent: string;
+      value: string;
+      title: string;
+      colSpan: number;
+      style: Record<string, string>;
+      dataset: Record<string, string>;
+      attrs: Record<string, string>;
+      children: MockEl[];
+      listeners: Record<string, ((e: unknown) => void)[]>;
+      classList: { add: () => void; remove: () => void };
+      setAttribute: (k: string, v: string) => void;
+      getAttribute: (k: string) => string | undefined;
+      addEventListener: (ev: string, fn: (e: unknown) => void) => void;
+      dispatch: (ev: string, eventObj?: Record<string, unknown>) => void;
+      append: (...nodes: (MockEl | string)[]) => void;
+      focus: () => void;
+    };
+    const makeEl = (tagName: string, id = "", dataset: Record<string, string> = {}): MockEl => {
+      let text = "";
+      const el: MockEl = {
+        id,
+        tagName,
+        type: "",
+        className: "",
+        get textContent() {
+          return text;
+        },
+        set textContent(v: string) {
+          text = String(v);
+          this.children = [];
+        },
+        value: "",
+        title: "",
+        colSpan: 1,
+        style: {},
+        dataset,
+        attrs: {},
+        children: [],
+        listeners: {},
+        classList: { add() {}, remove() {} },
+        setAttribute(k, v) {
+          this.attrs[k] = v;
+        },
+        getAttribute(k) {
+          return this.attrs[k];
+        },
+        addEventListener(ev, fn) {
+          const list = this.listeners[ev] ?? [];
+          list.push(fn);
+          this.listeners[ev] = list;
+        },
+        dispatch(ev, eventObj = {}) {
+          for (const fn of this.listeners[ev] ?? []) fn({ target: this, preventDefault() {}, ...eventObj });
+        },
+        append(...nodes) {
+          for (const n of nodes) {
+            if (typeof n === "string") text += n;
+            else this.children.push(n);
+          }
+        },
+        focus() {},
+      };
+      return el;
+    };
+
+    const byId = new Map<string, MockEl>();
+    const getEl = (id: string): MockEl => {
+      const found = byId.get(id);
+      assert.ok(found, id);
+      return found;
+    };
+    const reg = (id: string, tag = "div", value = "") => {
+      const el = makeEl(tag, id);
+      el.value = value;
+      byId.set(id, el);
+      return el;
+    };
+    reg("model-count", "span");
+    reg("provider-count", "span");
+    reg("asof", "span");
+    reg("prompt", "textarea", "Summarize this prompt.");
+    reg("token-hint", "span");
+    const fileInput = reg("file", "input");
+    reg("clear", "button");
+    const effortEl = reg("effort", "div");
+    for (const v of ["none", "low", "medium", "high", "max"]) effortEl.append(makeEl("button", "", { v }));
+    reg("effort-hint", "div");
+    const reqPresets = reg("req-presets", "div");
+    for (const v of ["1", "1000", "10000", "1000000"]) reqPresets.append(makeEl("button", "", { v }));
+    reg("requests", "input", "1");
+    reg("all-providers", "button");
+    reg("providers", "div");
+    reg("answer", "input", "500");
+    reg("cache", "input", "0");
+    reg("cache-v", "span");
+    reg("summary", "div");
+    reg("search", "input", "");
+    reg("th-cost", "th");
+    const rows = reg("rows", "tbody");
+    const showAllBtn = reg("show-all", "button");
+
+    const storage = new Map<string, string>([
+      ["llm-tally:effort", JSON.stringify("constructor")],
+      ["llm-tally:providers2", JSON.stringify(["perplexity", "bogus-provider"])],
+    ]);
+    const timers: (() => void)[] = [];
+    const flushTimers = () => {
+      while (timers.length > 0) timers.shift()?.();
+    };
+    const ctx: Record<string, unknown> = {
+      TextDecoder,
+      Uint8Array,
+      Set,
+      Map,
+      Array,
+      Number,
+      Math,
+      JSON,
+      Boolean,
+      String,
+      Object,
+      setTimeout: (fn: () => void) => {
+        timers.push(fn);
+        return timers.length;
+      },
+      clearTimeout: () => {},
+      alert: () => {},
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => storage.set(k, v),
+      },
+      document: {
+        getElementById: (id: string) => byId.get(id) ?? null,
+        createElement: (tag: string) => makeEl(tag),
+      },
+    };
+    ctx.window = ctx;
+    runInNewContext(scripts[0], ctx);
+    runInNewContext(scripts[1], ctx);
+
+    // Selecting only Perplexity (not in DEFAULT_COMPARE_MODELS) must show Perplexity models, not "Pick at least one provider."
+    assert.equal(rows.children.length, 3);
+    assert.doesNotMatch(rows.children[0].children[0].textContent, /Pick at least one provider/);
+    assert.equal(showAllBtn.style.display, "none");
+    // Prototype effort in localStorage must fall back to "medium" (not NaN)
+    assert.match(getEl("effort-hint").textContent, /4,000 thinking tokens/);
+
+    // Clicking "Select all" enables all 14 providers (bogus-provider was filtered out, so initial toggle said "Select all")
+    const allProvidersBtn = getEl("all-providers");
+    assert.equal(allProvidersBtn.textContent, "Select all");
+    allProvidersBtn.dispatch("click");
+    flushTimers();
+    assert.equal(allProvidersBtn.textContent, "Clear");
+    assert.equal(rows.children.length, 17);
+    assert.equal(showAllBtn.style.display, "");
+
+    // Clicking "Clear" disables all providers and hides #show-all
+    allProvidersBtn.dispatch("click");
+    flushTimers();
+    assert.equal(rows.children.length, 1);
+    assert.equal(rows.children[0].children[0].textContent, "Pick at least one provider.");
+    assert.equal(showAllBtn.style.display, "none");
+
+    // Loading a UTF-16LE BOM file and an odd-length UTF-16BE BOM file decodes cleanly
+    const utf16leBytes = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("Hello from UTF-16LE", "utf16le")]);
+    const promptEl = getEl("prompt");
+    const fakeEvent = (buf: Buffer) => ({
+      target: {
+        files: [
+          {
+            size: buf.length,
+            arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+          },
+        ],
+        value: "chosen.txt",
+      },
+    });
+    fileInput.dispatch("change", fakeEvent(utf16leBytes));
+    await new Promise((res) => setTimeout(res, 10));
+    flushTimers();
+    assert.equal(promptEl.value, "Hello from UTF-16LE");
+    assert.equal(fileInput.value, "");
+
+    const bePayload = Buffer.from("Hi BE", "utf16le");
+    bePayload.swap16();
+    const utf16beOdd = Buffer.concat([Buffer.from([0xfe, 0xff]), bePayload, Buffer.from([0x00])]);
+    fileInput.dispatch("change", fakeEvent(utf16beOdd));
+    await new Promise((res) => setTimeout(res, 10));
+    flushTimers();
+    assert.equal(promptEl.value, "Hi BE");
   });
 
   test("the real binary runs and pipes stdin", () => {

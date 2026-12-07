@@ -180,7 +180,7 @@ export function compareCosts(input: TallyInput, options: CompareOptions | readon
  * costFromUsage({ model: "gpt-5.5", inputTokens: res.usage.input_tokens, outputTokens: res.usage.output_tokens });
  */
 export function costFromUsage(usage: Usage): CostEstimate {
-  if (usage === null || typeof usage !== "object") {
+  if (usage === null || typeof usage !== "object" || Array.isArray(usage)) {
     throw new LlmTallyError(
       "INVALID_INPUT",
       `costFromUsage() needs an object like { model: "gpt-5.5", inputTokens: 1200, outputTokens: 300 }, but got ${describe(usage)}.`,

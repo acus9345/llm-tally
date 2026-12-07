@@ -81,6 +81,10 @@ describe("costFromUsage", () => {
     }
     assert.throws(() => costFromUsage({ model: "gpt-5.5", inputTokens: 1, outputTokens: -5 }), /outputTokens must be/);
     assert.throws(() => costFromUsage(null as never), /needs an object/);
+    assert.throws(
+      () => costFromUsage([] as never),
+      (e: unknown) => e instanceof LlmTallyError && e.code === "INVALID_INPUT" && /needs an object/.test(e.message),
+    );
   });
 });
 
@@ -186,6 +190,10 @@ describe("model catalog", () => {
       /"aliases" must be/,
     );
     assert.throws(
+      () => registerModel({ id: "x", provider: "p", input: 1, output: 1, aliases: ["  "] }),
+      /"aliases" must be/,
+    );
+    assert.throws(
       () =>
         registerModel({
           id: "x",
@@ -196,7 +204,18 @@ describe("model catalog", () => {
         }),
       /"longContext\.threshold" must be/,
     );
+    assert.throws(
+      () => registerModel({ id: "x", provider: "p", input: 1, output: 1, longContext: [] as never }),
+      /"longContext" must be/,
+    );
     assert.throws(() => registerModel(null as never), /needs a model object/);
+    assert.throws(
+      () => registerModel([] as never),
+      (e: unknown) =>
+        e instanceof LlmTallyError && e.code === "INVALID_INPUT" && /needs a model object/.test(e.message),
+    );
+    registerModel({ id: "trimmed-prov", provider: " OpenAI ", input: 1, output: 2 });
+    assert.equal(getModel("trimmed-prov").provider, "openai");
     registerModel({
       id: "custom-tok",
       provider: "custom-provider",
