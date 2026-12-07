@@ -2,10 +2,20 @@
 
 All notable changes to this project are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-07
+
+### Fixed
+- Fix web UI non-popular provider fallback, BOM-aware UTF-16LE/BE file decoding, stale localStorage filtering, and array/alias/provider validation.
+
 ## [0.1.1] - 2026-11-25
 
 ### Fixed
 - Fix prototype-property guards, thinking-token summary condition, ui subcommand dispatch, odd-length UTF-16BE handling, and web UI provider search.
+
+## [0.1.2] - 2026-12-07
+
+### Fixed
+- Fix web UI non-popular provider fallback, BOM-aware UTF-16LE/BE file decoding, stale localStorage filtering, and array/alias/provider validation.
 
 ## [0.1.0] - 2026-10-17
 
